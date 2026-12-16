@@ -1,0 +1,19 @@
+Package: microsoft-ime-fcitx5
+Version: 0.1.5
+Architecture: amd64
+Maintainer: Microsoft IME Fcitx5 Project <microsoft-ime-fcitx5@localhost>
+Installed-Size: 123880
+Depends: fcitx5 (>= 5.0.14), libc6 (>= 2.34), libfcitx5config6 (>= 5.1.7), libfcitx5core7 (>= 5.1.7), libfcitx5utils2 (>= 5.1.7), libgcc-s1 (>= 3.4), libstdc++6 (>= 13.1), winehq-stable (>= 11) | wine (>= 11), winehq-stable (>= 11) | wine64 (>= 11), systemd, dbus-user-session, init-system-helpers (>= 1.62), bubblewrap, xvfb, xauth, libx11-6, libxext6, libxrender1, libxrandr2, libxcomposite1, libxcursor1, libxi6, libxinerama1, libfreetype6, libfontconfig1, msitools, curl, ca-certificates, util-linux, xdg-utils
+Recommends: fcitx5-config-qt, fcitx5-frontend-gtk3, fonts-noto-cjk
+Filename: pool/noble/main/microsoft-ime-fcitx5_0.1.5_ubuntu24.04_amd64.deb
+Size: 30166676
+MD5sum: f4279aea2bb711eae158eef6d062aa7b
+SHA1: 0ceb19913fa876c119510c59aec7c0cec38c79c9
+SHA256: d8055cfd21837b8c1d1688f20f810edf08279644f454a0bb8cc4874436014624
+Section: utils
+Priority: optional
+Description: Fcitx5 adapter for the Microsoft Chinese Keyboard engine
+ Runs the independently acquired Microsoft Pinyin engine in an isolated Wine
+ prefix. Supplies a per-user service and a local web interface for Microsoft's
+ engine settings and Fcitx5 display options.
+

@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: noble
+Components: main
+Date: Wed, 16 Dec 2026 05:51:59 +0000
+Label: Microsoft IME Fcitx5
+Origin: Microsoft IME Fcitx5
+Suite: noble
+MD5Sum:
+ c9b7b8a5a12abbf6b9cdbb0af829f8bc              162 Release
+ 52dae1d4ea140b0b04074766bf59d45b             1301 main/binary-amd64/Packages
+ f6e1fdadbb498ff2dcdbd710e804e66c              756 main/binary-amd64/Packages.gz
+SHA1:
+ 9f0ffd9ab3a2b9a968bd99c4584b505b225c6efe              162 Release
+ 55e150cf04f6647d14587d520119ba37b99eda1c             1301 main/binary-amd64/Packages
+ 147632201386c58977198ffc978f6e2c4b49ea30              756 main/binary-amd64/Packages.gz
+SHA256:
+ 723672dbfe6c3a086dca8d8a040468644ef1d78f55d0c8ca3b119087ff116bb8              162 Release
+ 5f19426f29b3d512a4774477ae0c5c991f42cbf1fdb0d5c721b089d209df9445             1301 main/binary-amd64/Packages
+ 14a99b46311a8846f5f374cab25f76d49226aabee9bbd656decaa841c8d8b529              756 main/binary-amd64/Packages.gz
+SHA512:
+ af5039c34be05f8eecb2f52b71590e138dab25aabeecc3cc92b874f84f85b1208aa11634ff3c4954c5bd984f6931d82ab62b833847ab07635b6792e0bbab79f7              162 Release
+ f2669ab3e6a65a8c45265439153dcc6961d533d549c4405210940fb3e83812e7ce5aa85497971f39057c531c3f9dc182ea2dd3adf060bfc6edbd3561bb703fa9             1301 main/binary-amd64/Packages
+ 2d1b8e76743597973e0bc17f225ae0b6966d449988d7c1563b51d80a789dbabe98f3ab18e3f16045b68f3a5b475e9521d2dd4a736b5ee177b7f2f77cfb3d6aad              756 main/binary-amd64/Packages.gz
