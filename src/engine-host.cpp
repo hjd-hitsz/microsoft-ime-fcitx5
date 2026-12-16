@@ -6,6 +6,7 @@
 #include <oleauto.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -140,9 +141,9 @@ public:
         server_.reset(server);
 
         mtfModule_ = LoadLibraryW(L"BingIMEMtf.dll");
-        HMODULE pinyinModule = LoadLibraryW(L"MAI_ChsPinyinDS.dll");
+        pinyinModule_ = LoadLibraryW(L"MAI_ChsPinyinDS.dll");
         source_ = create(PinyinSource, IID_IUnknown);
-        if (!hasTable(source_.get(), pinyinModule, 0x185f10) || !mtfModule_) return false;
+        if (!hasTable(source_.get(), pinyinModule_, 0x185f10) || !mtfModule_) return false;
         const DataSourceInit settings;
         using Initialize = HRESULT (WINAPI *)(IUnknown *, const DataSourceInit *);
         if (FAILED(method<Initialize>(source_.get(), 3)(source_.get(), &settings))) return false;
@@ -157,8 +158,14 @@ public:
 
             // The Windows frontend opens the user's lexicon and history after initializing the data source.
             using PrepareLearning = void (WINAPI *)(IUnknown *);
-            const auto prepare = reinterpret_cast<PrepareLearning>(reinterpret_cast<ULONG_PTR>(pinyinModule) + 0x18eb0);
+            const auto prepare = reinterpret_cast<PrepareLearning>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x18eb0);
             prepare(source_.get());
+
+            // Create the engine's ThreadpoolTimer so selection feedback schedules periodic disk flushes.
+            using CreateFlushTimer = void (WINAPI *)(IUnknown *);
+            const auto createFlushTimer =
+                reinterpret_cast<CreateFlushTimer>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x14730);
+            createFlushTimer(source_.get());
         }
         return true;
     }
@@ -297,8 +304,17 @@ public:
         return count ? S_OK : S_FALSE;
     }
 
+    HRESULT flushLearning() const {
+        if (!pinyinModule_ || !source_) return S_FALSE;
+        using SyncFlush = HRESULT (WINAPI *)(IUnknown *, BOOL);
+        const auto syncFlush =
+            reinterpret_cast<SyncFlush>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x1b050);
+        return syncFlush(source_.get(), TRUE);
+    }
+
 private:
     HMODULE mtfModule_ = nullptr;
+    HMODULE pinyinModule_ = nullptr;
     ComObject server_;
     ComObject source_;
 };
@@ -346,6 +362,7 @@ public:
             }
             case 'R':
                 clear();
+                flushIfDirty();
                 handled = true;
                 break;
             case 'K':
@@ -364,6 +381,7 @@ public:
             }
             std::cout << "A " << sequence << ' ' << handled << std::endl;
         }
+        flushIfDirty();
     }
 
 private:
@@ -432,15 +450,31 @@ private:
         if (learning_) {
             for (const auto &segment : segments_) learn(segment.candidate);
             learn(candidate);
+            if (dirtyLearning_ && std::chrono::steady_clock::now() - lastFlush_ >= FlushInterval) flushIfDirty();
         }
         return commit(text);
     }
 
-    void learn(const Candidate &candidate) const {
+    void learn(const Candidate &candidate) {
         const HRESULT hr = engine_.submitSelection(candidate);
-        if (FAILED(hr))
+        if (FAILED(hr)) {
             std::fprintf(stderr, "Microsoft Pinyin selection feedback failed (0x%08lx)\n",
                          static_cast<unsigned long>(hr));
+            return;
+        }
+        if (hr == S_OK) dirtyLearning_ = true;
+    }
+
+    void flushIfDirty() {
+        if (!learning_ || !dirtyLearning_) return;
+        const HRESULT hr = engine_.flushLearning();
+        if (FAILED(hr)) {
+            std::fprintf(stderr, "Microsoft Pinyin learning flush failed (0x%08lx)\n",
+                         static_cast<unsigned long>(hr));
+            return;
+        }
+        dirtyLearning_ = false;
+        lastFlush_ = std::chrono::steady_clock::now();
     }
 
     bool navigate(unsigned key) {
@@ -562,8 +596,11 @@ private:
         }
     }
 
+    static constexpr auto FlushInterval = std::chrono::seconds(15);
     const PinyinEngine &engine_;
     const bool learning_;
+    bool dirtyLearning_ = false;
+    std::chrono::steady_clock::time_point lastFlush_ = std::chrono::steady_clock::now();
     struct Segment {
         std::wstring pinyin;
         Candidate candidate;
