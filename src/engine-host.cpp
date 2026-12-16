@@ -7,14 +7,18 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -101,6 +105,42 @@ std::string utf8(const std::wstring &text) {
     return result;
 }
 
+std::wstring wide(const std::string &text) {
+    if (text.empty()) return {};
+    const int length = static_cast<int>(text.size());
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), length, nullptr, 0);
+    if (size <= 0) return {};
+    std::wstring result(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), length, result.data(), size);
+    return result;
+}
+
+std::wstring normalizePinyinKey(const std::wstring &pinyin) {
+    std::wstring key;
+    key.reserve(pinyin.size());
+    for (wchar_t ch : pinyin) {
+        if (ch != L'\'') key.push_back(ch);
+    }
+    return key;
+}
+
+bool isAbbreviatedReading(const std::wstring &reading) {
+    size_t start = 0;
+    while (start < reading.size()) {
+        const size_t end = reading.find_first_of(L"\\ ", start);
+        const std::wstring_view syllable(
+            reading.data() + start, (end == std::wstring::npos ? reading.size() : end) - start);
+        if (!syllable.empty()) {
+            if (syllable.size() == 1 && syllable[0] != L'a' && syllable[0] != L'e' && syllable[0] != L'o')
+                return true;
+            if (syllable == L"zh" || syllable == L"ch" || syllable == L"sh") return true;
+        }
+        if (end == std::wstring::npos) break;
+        start = end + 1;
+    }
+    return false;
+}
+
 struct Candidate {
     std::wstring reading;
     std::wstring text;
@@ -147,13 +187,14 @@ public:
         const DataSourceInit settings;
         using Initialize = HRESULT (WINAPI *)(IUnknown *, const DataSourceInit *);
         if (FAILED(method<Initialize>(source_.get(), 3)(source_.get(), &settings))) return false;
+        learning_ = learning;
         if (learning) {
             wchar_t appData[MAX_PATH];
             const DWORD length = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
             if (!length || length >= MAX_PATH) return false;
             std::error_code error;
-            std::filesystem::create_directories(
-                std::filesystem::path(appData) / L"Microsoft" / L"BingKeyboard" / L"CHS", error);
+            const auto chsDir = std::filesystem::path(appData) / L"Microsoft" / L"BingKeyboard" / L"CHS";
+            std::filesystem::create_directories(chsDir, error);
             if (error) return false;
 
             // The Windows frontend opens the user's lexicon and history after initializing the data source.
@@ -166,6 +207,9 @@ public:
             const auto createFlushTimer =
                 reinterpret_cast<CreateFlushTimer>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x14730);
             createFlushTimer(source_.get());
+
+            abbrevPath_ = chsDir / L"ChsPinyinAbbr.tsv";
+            loadAbbrev();
         }
         return true;
     }
@@ -262,6 +306,7 @@ public:
                                   consumedPinyin(fields), keepSourceCandidates ? std::move(candidate) : ComObject()});
             }
         }
+        if (learning_ && querySource == QuerySource::Pinyin) rerankAbbrev(output);
         return true;
     }
 
@@ -312,11 +357,114 @@ public:
         return syncFlush(source_.get(), TRUE);
     }
 
+    void recordAbbrev(const Candidate &candidate, bool explicitPick) const {
+        if (!learning_ || !isAbbreviatedReading(candidate.reading)) return;
+        const auto keyPinyin = normalizePinyinKey(candidate.consumedPinyin);
+        if (keyPinyin.empty() || candidate.text.empty()) return;
+        const std::pair<std::wstring, std::wstring> key{keyPinyin, candidate.text};
+        auto it = abbrevStats_.find(key);
+        if (it == abbrevStats_.end()) {
+            if (!explicitPick) return;
+            abbrevStats_.emplace(key, AbbrevStat{1, ++abbrevSeq_});
+        } else {
+            ++it->second.count;
+            it->second.seq = ++abbrevSeq_;
+        }
+        saveAbbrev();
+    }
+
 private:
+    struct AbbrevStat {
+        uint64_t count = 0;
+        uint64_t seq = 0;
+    };
+
+    void rerankAbbrev(std::vector<Candidate> &candidates) const {
+        if (abbrevStats_.empty() || candidates.size() < 2) return;
+        std::map<std::wstring, size_t> bucketOrder;
+        struct Ranked {
+            size_t bucket = 0;
+            uint64_t count = 0;
+            uint64_t seq = 0;
+            size_t original = 0;
+        };
+        std::vector<Ranked> order;
+        order.reserve(candidates.size());
+        bool anyBoost = false;
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            const auto keyPinyin = normalizePinyinKey(candidates[i].consumedPinyin);
+            auto [bit, inserted] = bucketOrder.emplace(keyPinyin, bucketOrder.size());
+            AbbrevStat stat;
+            if (!keyPinyin.empty() && isAbbreviatedReading(candidates[i].reading)) {
+                const auto sit = abbrevStats_.find({keyPinyin, candidates[i].text});
+                if (sit != abbrevStats_.end()) {
+                    stat = sit->second;
+                    anyBoost = true;
+                }
+            }
+            order.push_back({bit->second, stat.count, stat.seq, i});
+        }
+        if (!anyBoost) return;
+        std::stable_sort(order.begin(), order.end(), [](const Ranked &a, const Ranked &b) {
+            if (a.bucket != b.bucket) return a.bucket < b.bucket;
+            if (a.count != b.count) return a.count > b.count;
+            return a.seq > b.seq;
+        });
+        std::vector<Candidate> reordered;
+        reordered.reserve(candidates.size());
+        for (const auto &item : order) reordered.push_back(std::move(candidates[item.original]));
+        candidates = std::move(reordered);
+    }
+
+    void loadAbbrev() {
+        abbrevStats_.clear();
+        abbrevSeq_ = 0;
+        if (abbrevPath_.empty()) return;
+        std::ifstream input(abbrevPath_, std::ios::binary);
+        if (!input) return;
+        for (std::string line; std::getline(input, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::istringstream stream(line);
+            std::string pinyinUtf8;
+            std::string textUtf8;
+            uint64_t count = 0;
+            uint64_t seq = 0;
+            if (!std::getline(stream, pinyinUtf8, '\t') || !std::getline(stream, textUtf8, '\t') ||
+                !(stream >> count >> seq)) {
+                continue;
+            }
+            auto pinyin = wide(pinyinUtf8);
+            auto text = wide(textUtf8);
+            if (pinyin.empty() || text.empty() || count == 0) continue;
+            abbrevStats_[{std::move(pinyin), std::move(text)}] = {count, seq};
+            abbrevSeq_ = std::max(abbrevSeq_, seq);
+        }
+    }
+
+    void saveAbbrev() const {
+        if (abbrevPath_.empty()) return;
+        auto tmpPath = abbrevPath_;
+        tmpPath += L".tmp";
+        {
+            std::ofstream output(tmpPath, std::ios::binary | std::ios::trunc);
+            if (!output) return;
+            for (const auto &[key, stat] : abbrevStats_) {
+                output << utf8(key.first) << '\t' << utf8(key.second) << '\t'
+                       << stat.count << '\t' << stat.seq << '\n';
+            }
+            if (!output.good()) return;
+        }
+        MoveFileExW(tmpPath.c_str(), abbrevPath_.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+
+    bool learning_ = false;
     HMODULE mtfModule_ = nullptr;
     HMODULE pinyinModule_ = nullptr;
     ComObject server_;
     ComObject source_;
+    std::filesystem::path abbrevPath_;
+    mutable std::map<std::pair<std::wstring, std::wstring>, AbbrevStat> abbrevStats_;
+    mutable uint64_t abbrevSeq_ = 0;
 };
 
 std::string hex(const std::wstring &text) {
@@ -438,9 +586,10 @@ private:
         if (consumed) {
             while (consumed < input_.size() && input_[consumed] == L'\'') ++consumed;
         }
+        const bool explicitPick = index > 0;
         if (consumed && consumed < input_.size()) {
             selectedText_ += candidate.text;
-            segments_.push_back({input_.substr(0, consumed), std::move(candidate)});
+            segments_.push_back({input_.substr(0, consumed), std::move(candidate), explicitPick});
             input_.erase(0, consumed);
             if (!refresh() || suffix.empty()) return true;
             if (!candidates_.empty()) return select(0, suffix);
@@ -448,14 +597,15 @@ private:
         }
         const auto text = selectedText_ + candidate.text + std::wstring(suffix);
         if (learning_) {
-            for (const auto &segment : segments_) learn(segment.candidate);
-            learn(candidate);
+            for (const auto &segment : segments_) learn(segment.candidate, segment.explicitPick);
+            learn(candidate, explicitPick);
             if (dirtyLearning_ && std::chrono::steady_clock::now() - lastFlush_ >= FlushInterval) flushIfDirty();
         }
         return commit(text);
     }
 
-    void learn(const Candidate &candidate) {
+    void learn(const Candidate &candidate, bool explicitPick) {
+        engine_.recordAbbrev(candidate, explicitPick);
         const HRESULT hr = engine_.submitSelection(candidate);
         if (FAILED(hr)) {
             std::fprintf(stderr, "Microsoft Pinyin selection feedback failed (0x%08lx)\n",
@@ -604,6 +754,7 @@ private:
     struct Segment {
         std::wstring pinyin;
         Candidate candidate;
+        bool explicitPick = false;
     };
     std::wstring input_;
     std::wstring selectedText_;
@@ -646,6 +797,7 @@ int run(int argc, wchar_t **argv) {
                 const HRESULT hr = engine.submitSelection(*position);
                 std::fprintf(stderr, "Microsoft selection feedback = 0x%08lx\n", static_cast<unsigned long>(hr));
                 if (FAILED(hr)) return 1;
+                engine.recordAbbrev(*position, position != candidates.begin());
             }
             return 0;
         }
