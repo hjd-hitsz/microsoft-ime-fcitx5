@@ -102,3 +102,23 @@ jobs:
               --verify-tag --title "$GITHUB_REF_NAME" \
               --generate-notes --notes-file "$notes"
           fi
+
+      - name: 生成并推送 APT 软件源到 GitHub Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            apt-utils dpkg-dev gnupg
+          apt_dir=$(mktemp -d)
+          APT_OUT_DIR="$apt_dir" sh .github/scripts/publish-apt.sh "$version" dist
+          git -C "$apt_dir" init -b gh-pages
+          git -C "$apt_dir" config user.name 'github-actions[bot]'
+          git -C "$apt_dir" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$apt_dir" add -A
+          git -C "$apt_dir" commit -m "chore(apt): 发布 $GITHUB_REF_NAME 软件源索引"
+          git -C "$apt_dir" push --force "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" HEAD:refs/heads/gh-pages
