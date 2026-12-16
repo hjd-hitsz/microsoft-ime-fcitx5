@@ -7,14 +7,11 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdint>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
-#include <map>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -105,46 +102,11 @@ std::string utf8(const std::wstring &text) {
     return result;
 }
 
-std::wstring wide(const std::string &text) {
-    if (text.empty()) return {};
-    const int length = static_cast<int>(text.size());
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), length, nullptr, 0);
-    if (size <= 0) return {};
-    std::wstring result(static_cast<size_t>(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), length, result.data(), size);
-    return result;
-}
-
-std::wstring normalizePinyinKey(const std::wstring &pinyin) {
-    std::wstring key;
-    key.reserve(pinyin.size());
-    for (wchar_t ch : pinyin) {
-        if (ch != L'\'') key.push_back(ch);
-    }
-    return key;
-}
-
-bool isAbbreviatedReading(const std::wstring &reading) {
-    size_t start = 0;
-    while (start < reading.size()) {
-        const size_t end = reading.find_first_of(L"\\ ", start);
-        const std::wstring_view syllable(
-            reading.data() + start, (end == std::wstring::npos ? reading.size() : end) - start);
-        if (!syllable.empty()) {
-            if (syllable.size() == 1 && syllable[0] != L'a' && syllable[0] != L'e' && syllable[0] != L'o')
-                return true;
-            if (syllable == L"zh" || syllable == L"ch" || syllable == L"sh") return true;
-        }
-        if (end == std::wstring::npos) break;
-        start = end + 1;
-    }
-    return false;
-}
-
 struct Candidate {
     std::wstring reading;
     std::wstring text;
     std::wstring consumedPinyin;
+    std::wstring fullPinyin;
     ComObject sourceCandidate;
 };
 
@@ -163,6 +125,46 @@ std::wstring consumedPinyin(const CandidateProperties &fields) {
     std::memcpy(result.data(), fields.details + start, end - start);
     if (result.back() != L'\0') return {};
     result.pop_back();
+    return result;
+}
+
+std::wstring fullPinyin(const CandidateProperties &fields) {
+    // RunQuery resolves each syllable and packs the UTF-16 offsets at details + 0x0e.
+    if (!fields.details || fields.detailsSize < 28) return {};
+    DWORD format = 0;
+    std::memcpy(&format, fields.details, sizeof(format));
+    if (format != 0xfe02) return {};
+    WORD tableOffset = 0;
+    std::memcpy(&tableOffset, fields.details + 0x0e, sizeof(tableOffset));
+    if (tableOffset < 28 || (tableOffset % sizeof(wchar_t)) != 0 ||
+        tableOffset > fields.detailsSize || fields.detailsSize - tableOffset < sizeof(WORD)) return {};
+    WORD count = 0;
+    std::memcpy(&count, fields.details + tableOffset, sizeof(count));
+    if (count == 0) return {};
+    const size_t tableSize = sizeof(WORD) + static_cast<size_t>(count) * sizeof(WORD);
+    if (fields.detailsSize - tableOffset < tableSize) return {};
+    std::wstring result;
+    for (WORD index = 0; index < count; ++index) {
+        WORD offset = 0;
+        std::memcpy(&offset, fields.details + tableOffset + sizeof(WORD) +
+                    static_cast<size_t>(index) * sizeof(WORD), sizeof(offset));
+        if (offset < 28 || offset >= fields.detailsSize || (offset % sizeof(wchar_t)) != 0) return {};
+        const size_t remaining = fields.detailsSize - offset;
+        std::wstring syllable;
+        bool terminated = false;
+        for (size_t position = 0; position + sizeof(wchar_t) <= remaining; position += sizeof(wchar_t)) {
+            wchar_t letter = L'\0';
+            std::memcpy(&letter, fields.details + offset + position, sizeof(letter));
+            if (letter == L'\0') {
+                terminated = true;
+                break;
+            }
+            syllable.push_back(letter);
+        }
+        if (!terminated || syllable.empty()) return {};
+        if (!result.empty()) result.push_back(L' ');
+        result += syllable;
+    }
     return result;
 }
 
@@ -187,7 +189,6 @@ public:
         const DataSourceInit settings;
         using Initialize = HRESULT (WINAPI *)(IUnknown *, const DataSourceInit *);
         if (FAILED(method<Initialize>(source_.get(), 3)(source_.get(), &settings))) return false;
-        learning_ = learning;
         if (learning) {
             wchar_t appData[MAX_PATH];
             const DWORD length = GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
@@ -207,9 +208,6 @@ public:
             const auto createFlushTimer =
                 reinterpret_cast<CreateFlushTimer>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x14730);
             createFlushTimer(source_.get());
-
-            abbrevPath_ = chsDir / L"ChsPinyinAbbr.tsv";
-            loadAbbrev();
         }
         return true;
     }
@@ -303,10 +301,10 @@ public:
             if (fields.text && SysStringLen(fields.text) > 0) {
                 output.push_back({fields.reading ? std::wstring(fields.reading, SysStringLen(fields.reading)) : L"",
                                   std::wstring(fields.text, SysStringLen(fields.text)),
-                                  consumedPinyin(fields), keepSourceCandidates ? std::move(candidate) : ComObject()});
+                                  consumedPinyin(fields), fullPinyin(fields),
+                                  keepSourceCandidates ? std::move(candidate) : ComObject()});
             }
         }
-        if (learning_ && querySource == QuerySource::Pinyin) rerankAbbrev(output);
         return true;
     }
 
@@ -317,6 +315,7 @@ public:
         using Item = HRESULT (WINAPI *)(IUnknown *, DWORD, IUnknown **);
         using SetCandidateBag = HRESULT (WINAPI *)(IUnknown *, IUnknown *);
         using Read = HRESULT (WINAPI *)(IUnknown *, CandidateProperties *);
+        using Write = HRESULT (WINAPI *)(IUnknown *, CandidateProperties *);
         using Submit = HRESULT (WINAPI *)(IUnknown *, IUnknown *, const BYTE *, DWORD);
         DWORD count = 0;
         HRESULT hr = method<Count>(composite, 7)(composite, &count);
@@ -330,17 +329,26 @@ public:
             // Submit the text and reading as selection feedback without the query's display metadata.
             hr = method<SetCandidateBag>(scalar.get(), 8)(scalar.get(), nullptr);
             if (FAILED(hr)) return hr;
-            CandidateProperties fields;
-            fields.fields = 1;
-            hr = method<Read>(scalar.get(), 5)(scalar.get(), &fields);
-            if (FAILED(hr) || !fields.reading) return FAILED(hr) ? hr : E_FAIL;
-            std::wstring reading(fields.reading, SysStringLen(fields.reading));
-            std::replace(reading.begin(), reading.end(), L'\\', L' ');
-            fields.reading = SysAllocStringLen(reading.data(), reading.size());
-            if (!fields.reading) return E_OUTOFMEMORY;
-            hr = method<Read>(scalar.get(), 6)(scalar.get(), &fields);
+            // Read returns borrowed BSTR/details pointers, so they must not be freed here.
+            CandidateProperties readFields;
+            readFields.fields = 0x81;
+            hr = method<Read>(scalar.get(), 5)(scalar.get(), &readFields);
+            if (FAILED(hr)) return hr;
+            std::wstring reading = fullPinyin(readFields);
+            if (reading.empty() && count == 1 && !candidate.fullPinyin.empty()) reading = candidate.fullPinyin;
+            if (reading.empty()) {
+                if (!readFields.reading) return E_FAIL;
+                reading.assign(readFields.reading, SysStringLen(readFields.reading));
+                std::replace(reading.begin(), reading.end(), L'\\', L' ');
+            }
+            // Feed the engine its own full syllables so abbreviated input learns like full pinyin.
+            CandidateProperties updated;
+            updated.fields = 1;
+            updated.reading = SysAllocStringLen(reading.data(), static_cast<UINT>(reading.size()));
+            if (!updated.reading) return E_OUTOFMEMORY;
+            hr = method<Write>(scalar.get(), 6)(scalar.get(), &updated);
             if (FAILED(hr)) {
-                SysFreeString(fields.reading);
+                SysFreeString(updated.reading);
                 return hr;
             }
             hr = method<Submit>(source_.get(), 7)(source_.get(), scalar.get(), feedback, sizeof(feedback));
@@ -354,117 +362,26 @@ public:
         using SyncFlush = HRESULT (WINAPI *)(IUnknown *, BOOL);
         const auto syncFlush =
             reinterpret_cast<SyncFlush>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x1b050);
-        return syncFlush(source_.get(), TRUE);
-    }
+        const HRESULT flushResult = syncFlush(source_.get(), TRUE);
 
-    void recordAbbrev(const Candidate &candidate, bool explicitPick) const {
-        if (!learning_ || !isAbbreviatedReading(candidate.reading)) return;
-        const auto keyPinyin = normalizePinyinKey(candidate.consumedPinyin);
-        if (keyPinyin.empty() || candidate.text.empty()) return;
-        const std::pair<std::wstring, std::wstring> key{keyPinyin, candidate.text};
-        auto it = abbrevStats_.find(key);
-        if (it == abbrevStats_.end()) {
-            if (!explicitPick) return;
-            abbrevStats_.emplace(key, AbbrevStat{1, ++abbrevSeq_});
-        } else {
-            ++it->second.count;
-            it->second.seq = ++abbrevSeq_;
-        }
-        saveAbbrev();
+        using Lock = void (WINAPI *)(void *);
+        using SaveIH = bool (WINAPI *)(void *);
+        const auto lock = reinterpret_cast<Lock>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x3f6b0);
+        const auto saveIH = reinterpret_cast<SaveIH>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x36380);
+        const auto unlock = reinterpret_cast<Lock>(reinterpret_cast<ULONG_PTR>(pinyinModule_) + 0x43860);
+        auto *sourceBytes = reinterpret_cast<BYTE *>(source_.get());
+        lock(sourceBytes + 0x4bb8);
+        const bool saved = saveIH(sourceBytes + 0x5228);
+        unlock(sourceBytes + 0x4bb8);
+        if (FAILED(flushResult)) return flushResult;
+        return saved ? flushResult : E_FAIL;
     }
 
 private:
-    struct AbbrevStat {
-        uint64_t count = 0;
-        uint64_t seq = 0;
-    };
-
-    void rerankAbbrev(std::vector<Candidate> &candidates) const {
-        if (abbrevStats_.empty() || candidates.size() < 2) return;
-        std::map<std::wstring, size_t> bucketOrder;
-        struct Ranked {
-            size_t bucket = 0;
-            uint64_t count = 0;
-            uint64_t seq = 0;
-            size_t original = 0;
-        };
-        std::vector<Ranked> order;
-        order.reserve(candidates.size());
-        bool anyBoost = false;
-        for (size_t i = 0; i < candidates.size(); ++i) {
-            const auto keyPinyin = normalizePinyinKey(candidates[i].consumedPinyin);
-            auto [bit, inserted] = bucketOrder.emplace(keyPinyin, bucketOrder.size());
-            AbbrevStat stat;
-            if (!keyPinyin.empty() && isAbbreviatedReading(candidates[i].reading)) {
-                const auto sit = abbrevStats_.find({keyPinyin, candidates[i].text});
-                if (sit != abbrevStats_.end()) {
-                    stat = sit->second;
-                    anyBoost = true;
-                }
-            }
-            order.push_back({bit->second, stat.count, stat.seq, i});
-        }
-        if (!anyBoost) return;
-        std::stable_sort(order.begin(), order.end(), [](const Ranked &a, const Ranked &b) {
-            if (a.bucket != b.bucket) return a.bucket < b.bucket;
-            if (a.count != b.count) return a.count > b.count;
-            return a.seq > b.seq;
-        });
-        std::vector<Candidate> reordered;
-        reordered.reserve(candidates.size());
-        for (const auto &item : order) reordered.push_back(std::move(candidates[item.original]));
-        candidates = std::move(reordered);
-    }
-
-    void loadAbbrev() {
-        abbrevStats_.clear();
-        abbrevSeq_ = 0;
-        if (abbrevPath_.empty()) return;
-        std::ifstream input(abbrevPath_, std::ios::binary);
-        if (!input) return;
-        for (std::string line; std::getline(input, line);) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            std::istringstream stream(line);
-            std::string pinyinUtf8;
-            std::string textUtf8;
-            uint64_t count = 0;
-            uint64_t seq = 0;
-            if (!std::getline(stream, pinyinUtf8, '\t') || !std::getline(stream, textUtf8, '\t') ||
-                !(stream >> count >> seq)) {
-                continue;
-            }
-            auto pinyin = wide(pinyinUtf8);
-            auto text = wide(textUtf8);
-            if (pinyin.empty() || text.empty() || count == 0) continue;
-            abbrevStats_[{std::move(pinyin), std::move(text)}] = {count, seq};
-            abbrevSeq_ = std::max(abbrevSeq_, seq);
-        }
-    }
-
-    void saveAbbrev() const {
-        if (abbrevPath_.empty()) return;
-        auto tmpPath = abbrevPath_;
-        tmpPath += L".tmp";
-        {
-            std::ofstream output(tmpPath, std::ios::binary | std::ios::trunc);
-            if (!output) return;
-            for (const auto &[key, stat] : abbrevStats_) {
-                output << utf8(key.first) << '\t' << utf8(key.second) << '\t'
-                       << stat.count << '\t' << stat.seq << '\n';
-            }
-            if (!output.good()) return;
-        }
-        MoveFileExW(tmpPath.c_str(), abbrevPath_.c_str(), MOVEFILE_REPLACE_EXISTING);
-    }
-
-    bool learning_ = false;
     HMODULE mtfModule_ = nullptr;
     HMODULE pinyinModule_ = nullptr;
     ComObject server_;
     ComObject source_;
-    std::filesystem::path abbrevPath_;
-    mutable std::map<std::pair<std::wstring, std::wstring>, AbbrevStat> abbrevStats_;
-    mutable uint64_t abbrevSeq_ = 0;
 };
 
 std::string hex(const std::wstring &text) {
@@ -586,10 +503,9 @@ private:
         if (consumed) {
             while (consumed < input_.size() && input_[consumed] == L'\'') ++consumed;
         }
-        const bool explicitPick = index > 0;
         if (consumed && consumed < input_.size()) {
             selectedText_ += candidate.text;
-            segments_.push_back({input_.substr(0, consumed), std::move(candidate), explicitPick});
+            segments_.push_back({input_.substr(0, consumed), std::move(candidate)});
             input_.erase(0, consumed);
             if (!refresh() || suffix.empty()) return true;
             if (!candidates_.empty()) return select(0, suffix);
@@ -597,15 +513,14 @@ private:
         }
         const auto text = selectedText_ + candidate.text + std::wstring(suffix);
         if (learning_) {
-            for (const auto &segment : segments_) learn(segment.candidate, segment.explicitPick);
-            learn(candidate, explicitPick);
+            for (const auto &segment : segments_) learn(segment.candidate);
+            learn(candidate);
             if (dirtyLearning_ && std::chrono::steady_clock::now() - lastFlush_ >= FlushInterval) flushIfDirty();
         }
         return commit(text);
     }
 
-    void learn(const Candidate &candidate, bool explicitPick) {
-        engine_.recordAbbrev(candidate, explicitPick);
+    void learn(const Candidate &candidate) {
         const HRESULT hr = engine_.submitSelection(candidate);
         if (FAILED(hr)) {
             std::fprintf(stderr, "Microsoft Pinyin selection feedback failed (0x%08lx)\n",
@@ -754,7 +669,6 @@ private:
     struct Segment {
         std::wstring pinyin;
         Candidate candidate;
-        bool explicitPick = false;
     };
     std::wstring input_;
     std::wstring selectedText_;
@@ -797,7 +711,6 @@ int run(int argc, wchar_t **argv) {
                 const HRESULT hr = engine.submitSelection(*position);
                 std::fprintf(stderr, "Microsoft selection feedback = 0x%08lx\n", static_cast<unsigned long>(hr));
                 if (FAILED(hr)) return 1;
-                engine.recordAbbrev(*position, position != candidates.begin());
             }
             return 0;
         }
