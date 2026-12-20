@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: jammy
+Components: main
+Date: Sun, 20 Dec 2026 10:07:39 +0000
+Label: Microsoft IME Fcitx5
+Origin: Microsoft IME Fcitx5
+Suite: jammy
+MD5Sum:
+ f9465db91c7b6510b0b01c93e04f1b92              162 Release
+ 311de3ad9e45406d0c0a1c8ecd8358a7             1304 main/binary-amd64/Packages
+ 562be747612849ce6cf2f648906e56e0              760 main/binary-amd64/Packages.gz
+SHA1:
+ 76b713b5b7a1c2cbcfdb3e5153566715b202ed9c              162 Release
+ e3d8b6c46c5f5017455f072a88846a65f60ba27f             1304 main/binary-amd64/Packages
+ 2084f032b8dfa5e8293262e74b25eca4515a8f87              760 main/binary-amd64/Packages.gz
+SHA256:
+ 8628d841915953995de351d6044c9991c69f9e0c8e288f3cd718b576f40cfa88              162 Release
+ ca11b76da639a97428898c8ab9e4085cf18f59f85024801b746c2f7bafb4eeae             1304 main/binary-amd64/Packages
+ 974cc39e605f027704b982d4abb36cfda0b6449e8673c9d28707399588fe07c6              760 main/binary-amd64/Packages.gz
+SHA512:
+ 0c060f3b1b2b3f683f6b91870caf79d97cfb75dfa0d5dd571ffb2cb4121c0cc5c6817f4ed7f66319e74452ab4b867ae1706a295388383efbcb7d841ee4c95f26              162 Release
+ 7cf79d9f553e167171c51fb96bf35c9bc85e9807d72770eeec54392a6493c64df6dcc50abfc51073ec51230ce3d51d3dd70b22e8d972681bf37af23fbe9a4ded             1304 main/binary-amd64/Packages
+ 573dd53bd74a6416815ac0a74ddebb85afb23ae764d843253daf7391bc154176c0c101406663ae59613756c1a346b6d21dd8d91dbd1f2062b05df5b39c36017b              760 main/binary-amd64/Packages.gz

@@ -1,0 +1,42 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: noble
+Components: main
+Date: Sun, 20 Dec 2026 10:07:40 +0000
+Label: Microsoft IME Fcitx5
+Origin: Microsoft IME Fcitx5
+Suite: noble
+MD5Sum:
+ e819feb09b13da2d3e701f970b58b1fb              162 Release
+ a03a4a6b54febbef41ae670b9568453a             1301 main/binary-amd64/Packages
+ a1df33c57ebe485c8f26137ee373da18              755 main/binary-amd64/Packages.gz
+SHA1:
+ d3ba7ff2bce9f44be5513e7e5bc4c5d5879f03d9              162 Release
+ 312cb7e47dec600da2f5b03f3ab41b7f643a22ff             1301 main/binary-amd64/Packages
+ de804cb8e8aa9e30f838b843d54d684bd8d35bb5              755 main/binary-amd64/Packages.gz
+SHA256:
+ 38c1c0ae061c77afd5165785c6ab1775115bfbc732d0734945d6841706d00755              162 Release
+ 67c366a8c34870be86e42b0623447f0a9aa28bddeadabdce7d9868afb341cadb             1301 main/binary-amd64/Packages
+ e3ff8dbabd44f80e13573b6b5c855942463e185ed659c1f7dac117b099b9ee42              755 main/binary-amd64/Packages.gz
+SHA512:
+ d52e3012c146e1e3973e91b7204d92a09f1f9016cf818e60aa3d6b426098151d6cad0e3d7bd1bccb57cea4c28c2a2376f730a5687f0636eed7853610bc4f4ff0              162 Release
+ 7ac88ecd58799b56b11ebe801731a32b3c6343708bc874823c3ad27302d48689098a176b3dcdb4fa410adee0cfd61636927d4f150fefe5fc0055928dc1f9d13a             1301 main/binary-amd64/Packages
+ 55d2628478d5b81f045efa46805669c51acee4978341884228cb0381d4d665d30e51dd92ab237bb54bf8476ad6909e80b18c18255603815cd889d7870fc0334e              755 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCgAdFiEEH7yAiM0B8SARzy0q7jojrrn25jUFAmsnqO0ACgkQ7jojrrn2
+5jX+NhAAsQ33vl3JUdx6BiwsDr1aHyTH+T2yXZDg0mncSJ8dIQR5WloD3RT/tsew
+30u8jrI07UORnhJaYInMYYU8HEMSWPFhXxEJg4WPPKMlCDRZAkxPmt7eA93fw5f6
+yN4LUpIoa7YcqbSPAJ8z+Ahe46RNoTVQAAe4QpDGOQQuZmbLzUuL9ct5rw/aRbZS
+uq0AiTqippQwX/k4Tu9N6GXKHJDniaQi5rHDVhriDbXSxagMGPUWhQOaIKO/+q1t
+JP0tJ2xnu8BIUW9CGKW4rjSk1ua2U3VZJv3IqOJMxgFBGeu5nErpe+BXp/CH5t+8
++jgQUoorrXM7xSqYo3iGfvR5h5Yy2eHyp8pYlP7/GXsK6HtN5mYkmsXot43eQa4b
+1NW4+X1nVQki3eSkVzBfh0Gx21thmnLl1eYPN6/cjTwJwwD2DBtk6aNyeo0O0WTg
+zOY4n1rEoW6TBU9LJCPKVCRA1PUTEVMRjtJV1WYAjo94+selCWUlyUoty+f+JOd/
+dz9aHzkCNPYvVYlZ2qNoFN5YEoi6ztyL2dRWxF0XNRjc8pfebblQzYKqWhGyE8mt
+gxTPBzwsNt/o94RgXXEAl3vp7O9u8lyBtEArPAI7LBxNU89nb9YjljhHzeJZzPZZ
+Ok05u5uShA0q36dWLmFdoZXzAFCYNpGBaucNBLeVLcAT/J2H83M=
+=mG2s
+-----END PGP SIGNATURE-----
