@@ -46,7 +46,7 @@ sudo apt update && sudo apt install microsoft-ime-fcitx5
 也可以从 [GitHub Releases](https://github.com/hjd-hitsz/microsoft-ime-fcitx5/releases/latest) 手动下载对应 Ubuntu 版本的 `.deb` 安装包，在文件所在目录运行：
 
 ```sh
-sudo apt install ./microsoft-ime-fcitx5_0.1.5_ubuntu24.04_amd64.deb
+sudo apt install ./microsoft-ime-fcitx5_0.1.6_ubuntu24.04_amd64.deb
 ```
 
 ## 从源码安装
@@ -62,7 +62,7 @@ sudo apt install g++ g++-mingw-w64-x86-64-posix libfcitx5core-dev pkg-config \
 
 ```sh
 cd dist
-sudo apt install ./microsoft-ime-fcitx5_0.1.5_amd64.deb
+sudo apt install ./microsoft-ime-fcitx5_0.1.6_amd64.deb
 ```
 
 ## 启用输入法
